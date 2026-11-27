@@ -1,5 +1,5 @@
-from datetime import datetime, timezone
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from datetime import date, datetime, timezone
+from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -16,6 +16,13 @@ class User(Base):
     startup_profile: Mapped["StartupProfile | None"] = relationship(back_populates="user", uselist=False)
 
 
+class Invitation(Base):
+    __tablename__ = "invitations"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+
+
 class University(Base):
     __tablename__ = "universities"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -29,6 +36,9 @@ class StudentProfile(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True)
     full_name: Mapped[str] = mapped_column(String(160))
+    first_name: Mapped[str | None] = mapped_column(String(80))
+    last_name: Mapped[str | None] = mapped_column(String(80))
+    date_of_birth: Mapped[date | None] = mapped_column(Date)
     university_id: Mapped[int | None] = mapped_column(ForeignKey("universities.id"))
     field_of_study: Mapped[str] = mapped_column(String(160), default="")
     academic_year: Mapped[str] = mapped_column(String(40), default="")
@@ -41,6 +51,14 @@ class StudentProfile(Base):
     user: Mapped[User] = relationship(back_populates="student_profile")
     university: Mapped["University | None"] = relationship(back_populates="students")
     applications: Mapped[list["Application"]] = relationship(back_populates="student")
+
+
+class StudentResume(Base):
+    __tablename__ = "student_resumes"
+    student_id: Mapped[int] = mapped_column(ForeignKey("student_profiles.id"), primary_key=True)
+    content: Mapped[bytes] = mapped_column(LargeBinary)
+    media_type: Mapped[str] = mapped_column(String(100))
+    student: Mapped["StudentProfile"] = relationship()
 
 
 class StartupProfile(Base):

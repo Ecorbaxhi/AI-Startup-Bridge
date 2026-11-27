@@ -1,5 +1,12 @@
 import os
 import re
+from datetime import date, timedelta
+from io import BytesIO
+from zipfile import ZipFile
+
+import httpx
+import pytest
+from sqlalchemy import select
 from sqlalchemy.engine import make_url
 
 test_database_url = os.getenv("TEST_DATABASE_URL", "sqlite:///./test_bridge.db")
@@ -15,7 +22,9 @@ from app.database import Base, SessionLocal, engine
 from app.main import app
 from app.matching import match_student_project
 from app.auth import hash_password
-from app.models import Project, StartupProfile, StudentProfile, University, User
+from app.invitations import new_invitation, send_invitation, token_digest, utc_now
+from app.models import Application, Invitation, Project, StartupProfile, StudentProfile, StudentResume, University, User
+from scripts.invite_accounts import invite_accounts, read_accounts
 
 
 def csrf(client, path):
@@ -25,11 +34,26 @@ def csrf(client, path):
     return match.group(1)
 
 
+def student_data(**overrides):
+    data = {
+        "first_name": "Demo", "last_name": "Student", "date_of_birth": "2000-01-01",
+        "university": "Universiteti i Tiranes", "field_of_study": "Computer Science",
+    }
+    data.update(overrides)
+    return data
+
+
+def register_student(client, email, **overrides):
+    data = student_data(**overrides)
+    data.update(csrf=csrf(client, "/register"), email=email, password="password123", role="student")
+    return client.post("/register", data=data, follow_redirects=False)
+
+
 def setup_function():
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     db = SessionLocal()
-    db.add(University(name="University of Tirana", city="Tirana"))
+    db.add(University(name="Universiteti i Tiranes", city="Tirana"))
     db.commit()
     db.close()
 
@@ -38,19 +62,164 @@ def test_health_registration_and_csrf():
     with TestClient(app) as client:
         assert client.get("/health").json() == {"status": "ok", "database": "ok"}
         assert client.post("/register", data={"email": "bad@test.local", "password": "password123", "role": "student"}, follow_redirects=False).status_code == 422
-        token = csrf(client, "/register")
-        response = client.post("/register", data={"csrf": token, "email": "student@test.local", "password": "password123", "role": "student"}, follow_redirects=False)
+        response = register_student(client, "student@test.local")
         assert response.status_code == 303
         assert client.get("/student/dashboard").status_code == 200
 
 
+@pytest.mark.parametrize("field", ["first_name", "last_name", "date_of_birth", "university", "field_of_study"])
+def test_student_registration_requires_details(field):
+    with TestClient(app) as client:
+        response = register_student(client, "incomplete@test.local", **{field: " "})
+        assert "complete all required student details" in response.text
+    with SessionLocal() as db:
+        assert db.scalar(select(User).where(User.email == "incomplete@test.local")) is None
+
+
+def test_student_registration_validates_dates_and_reuses_university():
+    with TestClient(app) as client:
+        response = register_student(client, "student@test.local", date_of_birth="not-a-date")
+        assert "valid date of birth" in response.text
+        response = register_student(client, "student@test.local", date_of_birth="2999-01-01")
+        assert "cannot be in the future" in response.text
+        response = register_student(client, "student@test.local", university="Universiteti i Tiranes")
+        assert response.status_code == 303
+    with SessionLocal() as db:
+        student = db.scalar(select(StudentProfile))
+        assert student.full_name == "Demo Student"
+        assert student.date_of_birth == date(2000, 1, 1)
+        assert student.university.name == "Universiteti i Tiranes"
+        assert len(db.scalars(select(University)).all()) == 1
+
+
+def test_university_is_limited_to_the_two_choices():
+    with TestClient(app) as client:
+        page = client.get("/register")
+        assert "Universiteti i Tiranes" in page.text
+        assert "Universiteti i Durresit" in page.text
+        response = register_student(client, "other@test.local", university="Other University")
+        assert "choose one of the listed universities" in response.text
+        assert register_student(client, "durres@test.local", university="Universiteti i Durresit").status_code == 303
+        data = student_data(university="Other University")
+        data["csrf"] = csrf(client, "/student/profile")
+        assert "choose one of the listed universities" in client.post("/student/profile", data=data).text
+    with SessionLocal() as db:
+        profile = db.scalar(select(StudentProfile))
+        assert profile.university.name == "Universiteti i Durresit"
+
+
+def test_resume_upload_validation_and_replacement():
+    pdf = b"%PDF-1.7\nfictional resume"
+    docx = BytesIO()
+    with ZipFile(docx, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", "<document/>")
+    with TestClient(app) as client:
+        data = student_data()
+        data.update(csrf=csrf(client, "/register"), email="resume@test.local", password="password123", role="student")
+        response = client.post("/register", data=data, files={"resume": ("resume.pdf", pdf, "application/pdf")}, follow_redirects=False)
+        assert response.status_code == 303
+        response = client.get("/student/resume")
+        assert response.content == pdf
+        assert response.headers["content-disposition"] == 'attachment; filename="resume.pdf"'
+        assert response.headers["cache-control"] == "private, no-store"
+        data = student_data()
+        data["csrf"] = csrf(client, "/student/profile")
+        response = client.post("/student/profile", data=data, files={"resume": ("resume.docx", docx.getvalue(), "application/octet-stream")}, follow_redirects=False)
+        assert response.status_code == 303
+        assert client.get("/student/resume").content == docx.getvalue()
+        response = client.post("/student/profile", data=data, files={"resume": ("resume.pdf", b"not a PDF", "application/pdf")})
+        assert "valid PDF or DOCX" in response.text
+        response = client.post("/student/profile", data=data, files={"resume": ("resume.docx", b"not a DOCX", "application/octet-stream")})
+        assert "valid PDF or DOCX" in response.text
+        response = client.post("/student/profile", data=data, files={"resume": ("resume.pdf", b"%PDF-" + b"x" * (5 * 1024 * 1024), "application/pdf")})
+        assert "5 MB or smaller" in response.text
+        assert client.get("/student/resume").content == docx.getvalue()
+        max_pdf = b"%PDF-" + b"x" * (5 * 1024 * 1024 - 5)
+        assert client.post("/student/profile", data=data, files={"resume": ("resume.pdf", max_pdf, "application/pdf")}, follow_redirects=False).status_code == 303
+        assert len(client.get("/student/resume").content) == 5 * 1024 * 1024
+        data["remove_resume"] = "on"
+        assert client.post("/student/profile", data=data, follow_redirects=False).status_code == 303
+        assert client.get("/student/resume").status_code == 404
+
+
+def test_resume_is_only_visible_to_student_and_receiving_startup():
+    with TestClient(app) as student:
+        data = student_data()
+        data.update(csrf=csrf(student, "/register"), email="applicant-resume@test.local", password="password123", role="student")
+        pdf = b"%PDF-1.7\nfictional"
+        assert student.post("/register", data=data, files={"resume": ("resume.pdf", pdf, "application/pdf")}, follow_redirects=False).status_code == 303
+        with SessionLocal() as db:
+            student_profile = db.scalar(select(StudentProfile))
+            own = User(email="owner@test.local", password_hash=hash_password("password123"), role="startup")
+            other = User(email="other@test.local", password_hash=hash_password("password123"), role="startup")
+            db.add_all([own, other])
+            db.flush()
+            startup = StartupProfile(user_id=own.id, company_name="Owner")
+            db.add(startup)
+            db.flush()
+            project = Project(startup_id=startup.id, title="Project", description="Demo")
+            db.add(project)
+            db.flush()
+            application = Application(student_id=student_profile.id, project_id=project.id, message="Demo")
+            db.add(application)
+            db.commit()
+            application_id = application.id
+
+        with TestClient(app) as owner:
+            owner.post("/login", data={"csrf": csrf(owner, "/login"), "email": "owner@test.local", "password": "password123"})
+            dashboard = owner.get("/startup/dashboard")
+            assert f"/startup/applications/{application_id}/resume" in dashboard.text
+            assert owner.get(f"/startup/applications/{application_id}/resume").content == pdf
+            assert owner.get("/student/resume", follow_redirects=False).status_code == 303
+        with TestClient(app) as other:
+            other.post("/login", data={"csrf": csrf(other, "/login"), "email": "other@test.local", "password": "password123"})
+            assert other.get(f"/startup/applications/{application_id}/resume").status_code == 404
+        with TestClient(app) as anonymous:
+            assert anonymous.get(f"/startup/applications/{application_id}/resume", follow_redirects=False).status_code == 303
+            assert anonymous.get("/student/resume", follow_redirects=False).status_code == 303
+        assert student.get(f"/startup/applications/{application_id}/resume", follow_redirects=False).status_code == 303
+
+
+def test_existing_student_is_prompted_and_can_complete_profile():
+    with SessionLocal() as db:
+        user = User(email="existing@test.local", password_hash=hash_password("password123"), role="student")
+        db.add(user)
+        university = University(name="Legacy University", city="")
+        db.add(university)
+        db.flush()
+        db.add(StudentProfile(user_id=user.id, full_name="Existing Student", university_id=university.id, field_of_study="Math", bio="Existing bio", discovery_enabled=False))
+        db.commit()
+    with TestClient(app) as client:
+        token = csrf(client, "/login")
+        client.post("/login", data={"csrf": token, "email": "existing@test.local", "password": "password123"})
+        response = client.get("/student/dashboard", follow_redirects=False)
+        assert response.headers["location"] == "/student/profile"
+        page = client.get("/student/profile")
+        assert "Existing Student" in page.text and "Existing bio" in page.text and "Legacy University" in page.text
+        data = student_data(first_name="Existing", last_name="Student", university="Universiteti i Durresit", field_of_study="Math", bio="Existing bio")
+        data["csrf"] = csrf(client, "/student/profile")
+        invalid = dict(data, date_of_birth="2999-01-01")
+        response = client.post("/student/profile", data=invalid)
+        assert "cannot be in the future" in response.text
+        assert "Universiteti i Durresit" in response.text and "Existing bio" in response.text
+        assert client.post("/student/profile", data=data, follow_redirects=False).status_code == 303
+        assert client.get("/student/dashboard").status_code == 200
+    with SessionLocal() as db:
+        profile = db.scalar(select(StudentProfile))
+        assert profile.university.name == "Universiteti i Durresit"
+        assert profile.bio == "Existing bio"
+        assert profile.discovery_enabled is False
+
+
 def test_role_authorization_and_student_profile():
     with TestClient(app) as client:
-        token = csrf(client, "/register")
-        client.post("/register", data={"csrf": token, "email": "student2@test.local", "password": "password123", "role": "student"})
+        register_student(client, "student2@test.local")
         assert client.get("/startup/dashboard", follow_redirects=False).status_code == 303
         token = csrf(client, "/student/profile")
-        response = client.post("/student/profile", data={"csrf": token, "full_name": "Student Two", "university_id": "1", "field_of_study": "Computer Science", "skills": "Python, SQL", "interests": "AI", "availability": "Part-time", "discovery_enabled": "on"}, follow_redirects=False)
+        data = student_data(first_name="Student", last_name="Two", skills="Python, SQL", interests="AI", availability="Part-time", discovery_enabled="on")
+        data["csrf"] = token
+        response = client.post("/student/profile", data=data, follow_redirects=False)
         assert response.status_code == 303
         db = SessionLocal()
         try:
@@ -72,10 +241,11 @@ def test_startup_project_lifecycle_and_application_flow():
     db = SessionLocal(); project = db.query(Project).one(); project_id = project.id; db.close()
 
     with TestClient(app) as student:
-        token = csrf(student, "/register")
-        student.post("/register", data={"csrf": token, "email": "applicant@test.local", "password": "password123", "role": "student"})
+        register_student(student, "applicant@test.local", first_name="Demo", last_name="Applicant")
         token = csrf(student, "/student/profile")
-        student.post("/student/profile", data={"csrf": token, "full_name": "Applicant", "field_of_study": "Computer Science", "skills": "Python"})
+        data = student_data(first_name="Demo", last_name="Applicant", skills="Python")
+        data["csrf"] = token
+        student.post("/student/profile", data=data)
         token = csrf(student, f"/projects/{project_id}")
         assert student.post(f"/projects/{project_id}/apply", data={"csrf": token, "message": "I would like to contribute."}, follow_redirects=False).status_code == 303
         token = csrf(student, f"/projects/{project_id}")
@@ -94,10 +264,11 @@ def test_startup_project_lifecycle_and_application_flow():
         db = SessionLocal(); assert db.query(Project).one().status == "closed"; db.close()
 
     with TestClient(app) as closed_student:
-        token = csrf(closed_student, "/register")
-        closed_student.post("/register", data={"csrf": token, "email": "closed-applicant@test.local", "password": "password123", "role": "student"})
+        register_student(closed_student, "closed-applicant@test.local", first_name="Closed", last_name="Applicant")
         token = csrf(closed_student, "/student/profile")
-        closed_student.post("/student/profile", data={"csrf": token, "full_name": "Closed Applicant", "skills": "Python"})
+        data = student_data(first_name="Closed", last_name="Applicant", skills="Python")
+        data["csrf"] = token
+        closed_student.post("/student/profile", data=data)
         token = csrf(closed_student, f"/projects/{project_id}")
         response = closed_student.post(f"/projects/{project_id}/apply", data={"csrf": token, "message": "I would like to contribute."}, follow_redirects=False)
         assert response.status_code == 303
@@ -122,8 +293,7 @@ def test_matching_and_discovery_opt_out():
 
 def test_admin_route_is_protected():
     with TestClient(app) as client:
-        token = csrf(client, "/register")
-        client.post("/register", data={"csrf": token, "email": "student3@test.local", "password": "password123", "role": "student"})
+        register_student(client, "student3@test.local")
         assert client.get("/admin", follow_redirects=False).status_code == 303
     db = SessionLocal()
     db.add(User(email="admin@test.local", password_hash=hash_password("admin-password-123"), role="admin"))
@@ -150,3 +320,110 @@ def test_admin_route_is_protected():
         db = SessionLocal()
         assert db.get(Project, project.id).status == "deactivated"
         db.close()
+
+
+@pytest.mark.parametrize("role,password", [
+    ("student", "password123"),
+    ("startup", "password123"),
+    ("admin", "admin-password-123"),
+])
+def test_invitation_setup_and_single_use(monkeypatch, role, password):
+    sent = []
+    monkeypatch.setattr("scripts.invite_accounts.validate_email_settings", lambda: None)
+    monkeypatch.setattr("scripts.invite_accounts.send_invitation", lambda email, token: sent.append((email, token)))
+    email = f"{role}@test.local"
+    assert invite_accounts([(email, role)]) == 0
+    token = sent[0][1]
+    with TestClient(app) as client:
+        page = client.get("/set-password")
+        assert page.headers["cache-control"] == "no-store"
+        assert page.headers["referrer-policy"] == "no-referrer"
+        data = {"token": token, "csrf": csrf(client, "/set-password"), "password": password, "confirm_password": "different"}
+        assert "Passwords must match" in client.post("/set-password", data=data).text
+        if role == "admin":
+            data["password"] = data["confirm_password"] = "shortpass"
+            assert "at least 12 characters" in client.post("/set-password", data=data).text
+            data["password"] = password
+        data["confirm_password"] = password
+        response = client.post("/set-password", data=data, follow_redirects=False)
+        assert response.status_code == 303
+        assert "Password set" in client.get(response.headers["location"]).text
+        assert "already used" in client.post("/set-password", data=data).text
+        login = client.post("/login", data={"csrf": csrf(client, "/login"), "email": email, "password": password}, follow_redirects=False)
+        assert login.headers["location"] == "/dashboard"
+        assert client.get("/dashboard", follow_redirects=False).headers["location"] == {
+            "student": "/student/dashboard", "startup": "/startup/dashboard", "admin": "/admin"
+        }[role]
+        if role == "student":
+            assert client.get("/student/dashboard", follow_redirects=False).headers["location"] == "/student/profile"
+    assert invite_accounts([(email, role)]) == 1
+    assert len(sent) == 1
+
+
+def test_invitation_retry_and_expiry(monkeypatch):
+    monkeypatch.setattr("scripts.invite_accounts.validate_email_settings", lambda: None)
+    sent = []
+    def fail(email, token):
+        sent.append(token)
+        raise httpx.ConnectError("unavailable")
+    monkeypatch.setattr("scripts.invite_accounts.send_invitation", fail)
+    assert invite_accounts([("retry@test.local", "student")]) == 1
+    monkeypatch.setattr("scripts.invite_accounts.send_invitation", lambda email, token: sent.append(token))
+    assert invite_accounts([("retry@test.local", "student")]) == 0
+    assert invite_accounts([("retry@test.local", "admin")]) == 1
+    assert len(sent) == 2
+    assert sent[0] != sent[1]
+    with TestClient(app) as client:
+        data = {"csrf": csrf(client, "/set-password"), "token": sent[0], "password": "password123", "confirm_password": "password123"}
+        invalid_csrf = dict(data, csrf="wrong", token=sent[1])
+        assert client.post("/set-password", data=invalid_csrf).status_code == 403
+        assert "invalid, expired, or already used" in client.post("/set-password", data=data).text
+        with SessionLocal() as db:
+            invitation = db.scalar(select(Invitation).where(Invitation.token_hash == token_digest(sent[1])))
+            invitation.expires_at = utc_now() - timedelta(seconds=1)
+            db.commit()
+        data["token"] = sent[1]
+        assert "invalid, expired, or already used" in client.post("/set-password", data=data).text
+
+
+def test_csv_validation_and_resend_request(tmp_path, monkeypatch):
+    path = tmp_path / "accounts.csv"
+    path.write_text("email,role\nstudent@example.com,student\nstartup@example.com,startup\nadmin@example.com,admin\n")
+    assert len(read_accounts(path)) == 3
+    path.write_text("email,role\nstudent@example.com,student\nSTUDENT@example.com,admin\n")
+    with pytest.raises(ValueError, match="Duplicate"):
+        read_accounts(path)
+
+    from app.config import settings
+    monkeypatch.setattr(settings, "resend_api_key", "test-key")
+    monkeypatch.setattr(settings, "email_from", "Bridge <hello@example.com>")
+    monkeypatch.setattr(settings, "app_base_url", "https://bridge.example.com")
+    requests = []
+    def post(url, **kwargs):
+        requests.append((url, kwargs))
+        return httpx.Response(200, request=httpx.Request("POST", url))
+    monkeypatch.setattr("app.invitations.httpx.post", post)
+    token, _, _ = new_invitation()
+    send_invitation("student@example.com", token)
+    assert requests[0][0] == "https://api.resend.com/emails"
+    assert requests[0][1]["json"]["to"] == ["student@example.com"]
+    assert f"https://bridge.example.com/set-password#{token}" in requests[0][1]["json"]["text"]
+    monkeypatch.setattr(settings, "app_base_url", "http://bridge.example.com")
+    with pytest.raises(ValueError, match="HTTPS"):
+        send_invitation("student@example.com", token)
+
+
+def test_inviting_fourteen_accounts(monkeypatch):
+    sent = []
+    monkeypatch.setattr("scripts.invite_accounts.validate_email_settings", lambda: None)
+    monkeypatch.setattr("scripts.invite_accounts.send_invitation", lambda email, token: sent.append(email))
+    accounts = (
+        [(f"student{i}@example.com", "student") for i in range(10)]
+        + [(f"startup{i}@example.com", "startup") for i in range(3)]
+        + [("admin@example.com", "admin")]
+    )
+    assert invite_accounts(accounts) == 0
+    with SessionLocal() as db:
+        assert len(db.scalars(select(User)).all()) == 14
+        assert len(db.scalars(select(Invitation)).all()) == 14
+    assert len(sent) == 14

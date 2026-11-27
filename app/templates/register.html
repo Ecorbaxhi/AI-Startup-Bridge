@@ -1,1 +1,43 @@
-{% extends 'base.html' %}{% block title %}Join the bridge{% endblock %}{% block content %}<section class="form-wrap"><p class="eyebrow">JOIN THE PIPELINE</p><h1>Create your account</h1><form method="post"><input type="hidden" name="csrf" value="{{ csrf_token }}"><label>Email<input type="email" name="email" required></label><label>Password<input type="password" name="password" minlength="8" required></label><label>I am joining as<select name="role"><option value="student">A student</option><option value="startup">A startup</option></select></label><button class="button">Create account</button></form><p>Already registered? <a href="/login">Log in</a>.</p></section>{% endblock %}
+{% extends 'base.html' %}
+{% block title %}Join the bridge{% endblock %}
+{% block content %}
+<section class="form-wrap">
+  <p class="eyebrow">JOIN THE PIPELINE</p>
+  <h1>Create your account</h1>
+  <form method="post" enctype="multipart/form-data">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}">
+    <label>I am joining as
+      <select name="role" id="registration-role">
+        <option value="student" {% if not form or form.role == 'student' %}selected{% endif %}>A student</option>
+        <option value="startup" {% if form and form.role == 'startup' %}selected{% endif %}>A startup</option>
+      </select>
+    </label>
+    <fieldset id="student-details">
+      <legend>Student details (required for students)</legend>
+      <label>First name<input name="first_name" maxlength="80" autocomplete="given-name" data-required-student value="{{ form.first_name if form else '' }}"></label>
+      <label>Last name<input name="last_name" maxlength="80" autocomplete="family-name" data-required-student value="{{ form.last_name if form else '' }}"></label>
+      <label>Date of birth<input type="date" name="date_of_birth" autocomplete="bday" data-required-student value="{{ form.date_of_birth if form else '' }}"></label>
+      <label>University<select name="university" data-required-student><option value="">Select a university</option>{% for university in university_options %}<option value="{{ university }}" {% if form and form.university == university %}selected{% endif %}>{{ university }}</option>{% endfor %}</select></label>
+      <label>What you study<input name="field_of_study" maxlength="160" data-required-student value="{{ form.field_of_study if form else '' }}"></label>
+      <label>Resume <small>Optional PDF or DOCX, up to 5 MB. Shared only with startups you apply to.</small><input type="file" name="resume" accept=".pdf,.docx"></label>
+      <label><input type="checkbox" name="discovery_enabled" {% if not form or form.discovery_enabled %}checked{% endif %}> Allow startups to discover my profile</label>
+    </fieldset>
+    <label>Email<input type="email" name="email" maxlength="255" autocomplete="email" required value="{{ form.email if form else '' }}"></label>
+    <label>Password<input type="password" name="password" minlength="8" autocomplete="new-password" required></label>
+    <button class="button">Create account</button>
+  </form>
+  <p>Already registered? <a href="/login">Log in</a>.</p>
+</section>
+<script>
+  const role = document.getElementById('registration-role');
+  const studentDetails = document.getElementById('student-details');
+  function updateStudentDetails() {
+    const isStudent = role.value === 'student';
+    studentDetails.hidden = !isStudent;
+    studentDetails.disabled = !isStudent;
+    studentDetails.querySelectorAll('[data-required-student]').forEach(input => { input.required = isStudent; });
+  }
+  role.addEventListener('change', updateStudentDetails);
+  updateStudentDetails();
+</script>
+{% endblock %}

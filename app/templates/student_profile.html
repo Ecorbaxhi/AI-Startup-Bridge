@@ -1,1 +1,31 @@
-{% extends 'base.html' %}{% block title %}Student profile{% endblock %}{% block content %}<section class="form-wrap"><p class="eyebrow">YOUR PROFILE</p><h1>Make your strengths findable.</h1><form method="post"><input type="hidden" name="csrf" value="{{ csrf_token }}"><label>Full name<input name="full_name" required value="{{ profile.full_name if profile else '' }}"></label><label>University<select name="university_id"><option value="">Select one</option>{% for university in universities %}<option value="{{ university.id }}" {% if profile and profile.university_id == university.id %}selected{% endif %}>{{ university.name }}</option>{% endfor %}</select></label><label>Field of study<input name="field_of_study" value="{{ profile.field_of_study if profile else '' }}"></label><label>Academic year<input name="academic_year" value="{{ profile.academic_year if profile else '' }}"></label><label>Skills <small>Comma separated</small><input name="skills" value="{{ profile.skills|join(', ') if profile else '' }}"></label><label>Interests <small>Comma separated</small><input name="interests" value="{{ profile.interests|join(', ') if profile else '' }}"></label><label>Availability<input name="availability" placeholder="Part-time, summer, evenings" value="{{ profile.availability if profile else '' }}"></label><label>Bio<textarea name="bio">{{ profile.bio if profile else '' }}</textarea></label><label><input type="checkbox" name="discovery_enabled" {% if not profile or profile.discovery_enabled %}checked{% endif %}> Allow startups to discover my profile</label><button class="button">Save profile</button></form></section>{% endblock %}
+{% extends 'base.html' %}
+{% block title %}Student profile{% endblock %}
+{% block content %}
+<section class="form-wrap">
+  <p class="eyebrow">YOUR PROFILE</p>
+  <h1>Make your strengths findable.</h1>
+  {% if not complete %}<p>Please complete the required details to continue.</p>{% endif %}
+  {% if profile and not profile.first_name %}<p>Previously saved name: {{ profile.full_name }}</p>{% endif %}
+  <p>Account email: {{ current.email }}</p>
+  <form method="post" enctype="multipart/form-data">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}">
+    <label>First name<input name="first_name" maxlength="80" autocomplete="given-name" required value="{{ form.first_name if form else (profile.first_name or '' if profile else '') }}"></label>
+    <label>Last name<input name="last_name" maxlength="80" autocomplete="family-name" required value="{{ form.last_name if form else (profile.last_name or '' if profile else '') }}"></label>
+    <label>Date of birth<input type="date" name="date_of_birth" autocomplete="bday" required value="{{ form.date_of_birth if form else (profile.date_of_birth or '' if profile else '') }}"></label>
+    {% set selected_university = form.university if form else (profile.university.name if profile and profile.university else '') %}
+    {% if selected_university and selected_university not in university_options %}<p>Previously saved university: {{ selected_university }}. Please choose from the list when saving.</p>{% endif %}
+    <label>University<select name="university" required><option value="">Select a university</option>{% for university in university_options %}<option value="{{ university }}" {% if selected_university == university %}selected{% endif %}>{{ university }}</option>{% endfor %}</select></label>
+    <label>What you study<input name="field_of_study" maxlength="160" required value="{{ form.field_of_study if form else (profile.field_of_study if profile else '') }}"></label>
+    <h2>More about you <small>(optional)</small></h2>
+    <label>Academic year<input name="academic_year" value="{{ form.academic_year if form else (profile.academic_year if profile else '') }}"></label>
+    <label>Skills <small>Comma separated</small><input name="skills" value="{{ form.skills if form else (profile.skills|join(', ') if profile else '') }}"></label>
+    <label>Interests <small>Comma separated</small><input name="interests" value="{{ form.interests if form else (profile.interests|join(', ') if profile else '') }}"></label>
+    <label>Availability<input name="availability" placeholder="Part-time, summer, evenings" value="{{ form.availability if form else (profile.availability if profile else '') }}"></label>
+    <label>Bio<textarea name="bio">{{ form.bio if form else (profile.bio if profile else '') }}</textarea></label>
+    <label>Resume <small>Optional PDF or DOCX, up to 5 MB. Shared only with startups you apply to.</small><input type="file" name="resume" accept=".pdf,.docx"></label>
+    {% if has_resume %}<p><a href="/student/resume">Download current resume</a></p><label><input type="checkbox" name="remove_resume"> Remove current resume</label>{% endif %}
+    <label><input type="checkbox" name="discovery_enabled" {% if (form.discovery_enabled if form else (not profile or profile.discovery_enabled)) %}checked{% endif %}> Allow startups to discover my profile</label>
+    <button class="button">Save profile</button>
+  </form>
+</section>
+{% endblock %}

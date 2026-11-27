@@ -8,6 +8,9 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     admin_email: str = "admin@example.com"
     admin_password: str = "change-me"
+    resend_api_key: str = ""
+    email_from: str = ""
+    app_base_url: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
