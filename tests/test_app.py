@@ -303,8 +303,10 @@ def test_startup_project_lifecycle_and_application_flow():
         assert dashboard.status_code == 200
         assert "Bridge Labs" in dashboard.text
         assert 'href="/startup/profile">Edit profile' in dashboard.text
-        assert 'href="#projects">My projects' in dashboard.text
-        assert 'href="#applications">Applications' in dashboard.text
+        assert 'href="#projects">My publications' in dashboard.text
+        assert '<h2>My publications</h2>' in dashboard.text
+        assert 'href="#applications">Applicants' in dashboard.text
+        assert '<h2>Applicants</h2>' in dashboard.text
         assert 'href="#recommendations">Recommended candidates' in dashboard.text
         assert 'href="/startup/projects/new">Publish project' in dashboard.text
         assert f'href="/startup/projects/{project_id}/edit">Edit' in dashboard.text

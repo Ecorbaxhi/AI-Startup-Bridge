@@ -12,8 +12,8 @@
     <nav class="dashboard-menu" aria-label="Company dashboard">
       <a href="/startup/profile">{% if profile %}Edit profile{% else %}Create profile{% endif %}</a>
       {% if profile %}
-      <a href="#projects">My projects</a>
-      <a href="#applications">Applications</a>
+      <a href="#projects">My publications</a>
+      <a href="#applications">Applicants</a>
       <a class="dashboard-menu-subitem" href="#recommendations">Recommended candidates</a>
       {% endif %}
       <span>Contact career center <small>Coming soon</small></span>
@@ -38,7 +38,7 @@
     {% if profile %}
     <section id="projects" class="dashboard-section">
       <div class="dashboard-section-heading">
-        <div><p class="eyebrow">YOUR OPPORTUNITIES</p><h2>Your projects</h2></div>
+        <div><p class="eyebrow">YOUR OPPORTUNITIES</p><h2>My publications</h2></div>
         <a href="/startup/projects/new">Publish project</a>
       </div>
       <div class="grid">
@@ -80,7 +80,7 @@
 
     <section id="applications" class="dashboard-section">
       <div class="dashboard-section-heading">
-        <div><p class="eyebrow">YOUR APPLICANTS</p><h2>Applications</h2></div>
+        <div><p class="eyebrow">YOUR TALENT</p><h2>Applicants</h2></div>
       </div>
       <div class="grid">
         {% for application in applications %}
@@ -97,7 +97,7 @@
           </form>
         </article>
         {% else %}
-        <p>Applications will appear here.</p>
+        <p>Applicants will appear here.</p>
         {% endfor %}
       </div>
     </section>
