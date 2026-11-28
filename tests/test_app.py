@@ -67,6 +67,37 @@ def test_health_registration_and_csrf():
         assert client.get("/student/dashboard").status_code == 200
 
 
+def test_student_dashboard_menu_and_project_links():
+    with SessionLocal() as db:
+        startup = User(email="dashboard-startup@test.local", password_hash=hash_password("password123"), role="startup")
+        db.add(startup)
+        db.flush()
+        company = StartupProfile(user_id=startup.id, company_name="Dashboard Startup")
+        db.add(company)
+        db.flush()
+        project = Project(startup_id=company.id, title="Example project", description="Demo project")
+        db.add(project)
+        db.commit()
+        project_id = project.id
+    with TestClient(app) as client:
+        register_student(client, "dashboard-student@test.local", first_name="Demo", last_name="Person")
+        response = client.get("/student/dashboard")
+        assert "Demo Person" in response.text
+        assert 'href="/student/profile">Edit profile' in response.text
+        assert 'href="#applications">My applications' in response.text
+        assert 'href="#recommendations">Recommended for you' in response.text
+        assert 'href="/projects">Browse all projects' in response.text
+        assert f'href="/projects/{project_id}">View project and apply' in response.text
+        assert "Contact career center" in response.text
+        assert "AI career assistant" in response.text
+        assert "Diaspora expert network" in response.text
+        token = csrf(client, f"/projects/{project_id}")
+        client.post(f"/projects/{project_id}/apply", data={"csrf": token, "message": "I am interested."})
+        dashboard = client.get("/student/dashboard")
+        assert "I am interested." in dashboard.text
+        assert "submitted" in dashboard.text
+
+
 @pytest.mark.parametrize("field", ["first_name", "last_name", "date_of_birth", "university", "field_of_study"])
 def test_student_registration_requires_details(field):
     with TestClient(app) as client:

@@ -1,0 +1,122 @@
+.student-dashboard {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 48px;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 48px 24px 80px;
+}
+
+.student-sidebar {
+  align-self: start;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  padding: 24px;
+}
+
+.student-name {
+  font-size: 1.5rem;
+  overflow-wrap: anywhere;
+}
+
+.student-school {
+  color: var(--muted);
+  font-size: .9rem;
+  overflow-wrap: anywhere;
+}
+
+.student-menu {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  border-top: 1px solid var(--line);
+  margin-top: 24px;
+  padding-top: 10px;
+  font-family: Arial, sans-serif;
+}
+
+.student-menu a,
+.student-menu span {
+  padding: 10px 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.student-menu a {
+  color: var(--navy);
+}
+
+.student-menu .student-menu-subitem {
+  border-left: 2px solid var(--line);
+  margin-left: 5px;
+  padding-left: 14px;
+  font-size: .85rem;
+}
+
+.student-menu span {
+  color: var(--muted);
+}
+
+.student-menu small {
+  display: block;
+  font-size: .75rem;
+  font-weight: 400;
+}
+
+.student-content {
+  min-width: 0;
+}
+
+.student-welcome {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  padding: 36px;
+}
+
+.student-welcome h1 {
+  max-width: 760px;
+  font-size: clamp(2.4rem, 4vw, 4rem);
+}
+
+.student-welcome p:not(.eyebrow) {
+  color: var(--muted);
+}
+
+.student-section {
+  margin-top: 48px;
+  scroll-margin-top: 24px;
+}
+
+.student-section-heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.student-section-heading h2 {
+  font-size: 2rem;
+}
+
+.student-project-link {
+  font: 600 .9rem Arial, sans-serif;
+}
+
+@media (max-width: 700px) {
+  .student-dashboard {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+    padding: 24px 20px 56px;
+  }
+
+  .student-welcome {
+    padding: 24px;
+  }
+
+  .student-section-heading {
+    align-items: start;
+    flex-direction: column;
+  }
+}
