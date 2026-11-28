@@ -83,6 +83,8 @@ def test_student_dashboard_menu_and_project_links():
         register_student(client, "dashboard-student@test.local", first_name="Demo", last_name="Person")
         response = client.get("/student/dashboard")
         assert "Demo Person" in response.text
+        assert 'href="/static/css/dashboard.css"' in response.text
+        assert client.get("/static/css/dashboard.css").status_code == 200
         assert 'href="/student/profile">Edit profile' in response.text
         assert 'href="#applications">My applications' in response.text
         assert 'href="#recommendations">Recommended for you' in response.text
@@ -260,6 +262,17 @@ def test_role_authorization_and_student_profile():
             db.close()
 
 
+def test_startup_dashboard_without_company_profile():
+    with TestClient(app) as client:
+        token = csrf(client, "/register")
+        client.post("/register", data={"csrf": token, "email": "new-startup@test.local", "password": "password123", "role": "startup"})
+        dashboard = client.get("/startup/dashboard")
+        assert dashboard.status_code == 200
+        assert 'href="/startup/profile">Create profile' in dashboard.text
+        assert "Create your company profile before publishing a project." in dashboard.text
+        assert 'href="#projects"' not in dashboard.text
+
+
 def test_startup_project_lifecycle_and_application_flow():
     with TestClient(app) as startup:
         token = csrf(startup, "/register")
@@ -274,7 +287,7 @@ def test_startup_project_lifecycle_and_application_flow():
     with TestClient(app) as student:
         register_student(student, "applicant@test.local", first_name="Demo", last_name="Applicant")
         token = csrf(student, "/student/profile")
-        data = student_data(first_name="Demo", last_name="Applicant", skills="Python")
+        data = student_data(first_name="Demo", last_name="Applicant", skills="Python", discovery_enabled="on")
         data["csrf"] = token
         student.post("/student/profile", data=data)
         token = csrf(student, f"/projects/{project_id}")
@@ -286,7 +299,26 @@ def test_startup_project_lifecycle_and_application_flow():
     with TestClient(app) as startup:
         token = csrf(startup, "/login")
         startup.post("/login", data={"csrf": token, "email": "startup@test.local", "password": "password123"})
-        assert startup.get("/startup/dashboard").status_code == 200
+        dashboard = startup.get("/startup/dashboard")
+        assert dashboard.status_code == 200
+        assert "Bridge Labs" in dashboard.text
+        assert 'href="/startup/profile">Edit profile' in dashboard.text
+        assert 'href="#projects">My projects' in dashboard.text
+        assert 'href="#applications">Applications' in dashboard.text
+        assert 'href="#recommendations">Recommended candidates' in dashboard.text
+        assert 'href="/startup/projects/new">Publish project' in dashboard.text
+        assert f'href="/startup/projects/{project_id}/edit">Edit' in dashboard.text
+        assert "I would like to contribute." in dashboard.text
+        assert "Demo Applicant" in dashboard.text
+        assert "match · AI prototype" in dashboard.text
+        assert "Contact career center" in dashboard.text
+        assert "AI talent assistant" in dashboard.text
+        assert "Diaspora expert network" in dashboard.text
+        assert startup.get("/static/css/dashboard.css").status_code == 200
+        db = SessionLocal(); application_id = db.query(Application).one().id; db.close()
+        token = csrf(startup, "/startup/dashboard")
+        startup.post(f"/startup/applications/{application_id}", data={"csrf": token, "status": "shortlisted"})
+        db = SessionLocal(); assert db.get(Application, application_id).status == "shortlisted"; db.close()
         db = SessionLocal(); project = db.query(Project).one(); db.close()
         token = csrf(startup, f"/startup/projects/{project_id}/edit")
         startup.post(f"/startup/projects/{project_id}/edit", data={"csrf": token, "title": "Updated AI prototype", "description": "Updated description"})

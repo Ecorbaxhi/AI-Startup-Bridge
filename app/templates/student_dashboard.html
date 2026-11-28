@@ -1,43 +1,43 @@
 {% extends 'base.html' %}
 {% block title %}Student dashboard{% endblock %}
 {% block content %}
-<link rel="stylesheet" href="/static/css/student-dashboard.css">
-<div class="student-dashboard">
-  <aside class="student-sidebar" aria-label="Student menu">
+<link rel="stylesheet" href="/static/css/dashboard.css">
+<div class="dashboard-layout">
+  <aside class="dashboard-sidebar" aria-label="Student menu">
     <p class="eyebrow">STUDENT ACCOUNT</p>
-    <h2 class="student-name">{{ profile.first_name }} {{ profile.last_name }}</h2>
-    <p class="student-school">{{ profile.field_of_study }}{% if profile.university %}<br>{{ profile.university.name }}{% endif %}</p>
-    <nav class="student-menu" aria-label="Student dashboard">
+    <h2 class="dashboard-name">{{ profile.first_name }} {{ profile.last_name }}</h2>
+    <p class="dashboard-details">{{ profile.field_of_study }}{% if profile.university %}<br>{{ profile.university.name }}{% endif %}</p>
+    <nav class="dashboard-menu" aria-label="Student dashboard">
       <a href="/student/profile">Edit profile</a>
       <a href="#applications">My applications</a>
-      <a class="student-menu-subitem" href="#recommendations">Recommended for you</a>
+      <a class="dashboard-menu-subitem" href="#recommendations">Recommended for you</a>
       <span>Contact career center <small>Coming soon</small></span>
       <span>AI career assistant <small>Coming soon</small></span>
       <span>Diaspora expert network <small>Coming soon</small></span>
     </nav>
   </aside>
 
-  <div class="student-content">
-    <section class="student-welcome">
+  <div class="dashboard-content">
+    <section class="dashboard-welcome">
       <p class="eyebrow">STUDENT DASHBOARD</p>
       <h1>Find your next proving ground.</h1>
       <p>Explore real projects and find opportunities to put your skills to work.</p>
       <a class="button" href="/projects">Browse all projects</a>
     </section>
 
-    <section id="recommendations" class="student-section">
-      <div class="student-section-heading">
+    <section id="recommendations" class="dashboard-section">
+      <div class="dashboard-section-heading">
         <div><p class="eyebrow">FIND YOUR NEXT OPPORTUNITY</p><h2>Recommended for you</h2></div>
         <a href="/projects">View all projects</a>
       </div>
       <div class="grid">
         {% for project, match in recommendations %}
-        <article class="card student-project">
+        <article class="card">
           <span class="tag">{{ match.score }}% match</span>
           <h3><a href="/projects/{{ project.id }}">{{ project.title }}</a></h3>
           <p>{{ match.explanation }}</p>
           <small>Matching: {{ match.matching_skills|join(', ') or 'Interests and field' }}<br>Build next: {{ match.missing_skills|join(', ') or 'No gaps detected' }}</small>
-          <p><a class="student-project-link" href="/projects/{{ project.id }}">View project and apply &rarr;</a></p>
+          <p><a class="dashboard-project-link" href="/projects/{{ project.id }}">View project and apply &rarr;</a></p>
         </article>
         {% else %}
         <p>No active projects yet.</p>
@@ -45,8 +45,8 @@
       </div>
     </section>
 
-    <section id="applications" class="student-section">
-      <div class="student-section-heading">
+    <section id="applications" class="dashboard-section">
+      <div class="dashboard-section-heading">
         <div><p class="eyebrow">YOUR PROGRESS</p><h2>My applications</h2></div>
       </div>
       <div class="grid">
