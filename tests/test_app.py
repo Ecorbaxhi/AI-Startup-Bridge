@@ -67,6 +67,36 @@ def test_health_registration_and_csrf():
         assert client.get("/student/dashboard").status_code == 200
 
 
+@pytest.mark.parametrize(("path", "empty_message"), [
+    ("/", "No projects are live yet. Be the first startup to publish one."),
+    ("/projects", "There are no active projects yet."),
+])
+def test_project_lists_show_empty_message_only_without_active_projects(path, empty_message):
+    with TestClient(app) as client:
+        empty_page = client.get(path)
+        assert empty_message in empty_page.text
+        assert "{else}" not in empty_page.text
+
+        with SessionLocal() as db:
+            owner = User(email="listing-startup@test.local", password_hash=hash_password("password123"), role="startup")
+            db.add(owner)
+            db.flush()
+            company = StartupProfile(user_id=owner.id, company_name="Listing Startup")
+            db.add(company)
+            db.flush()
+            db.add_all([
+                Project(startup_id=company.id, title="Active listing", description="Active project"),
+                Project(startup_id=company.id, title="Closed listing", description="Closed project", status="closed"),
+            ])
+            db.commit()
+
+        populated_page = client.get(path)
+        assert "Active listing" in populated_page.text
+        assert "Closed listing" not in populated_page.text
+        assert empty_message not in populated_page.text
+        assert "{else}" not in populated_page.text
+
+
 def test_student_dashboard_menu_and_project_links():
     with SessionLocal() as db:
         startup = User(email="dashboard-startup@test.local", password_hash=hash_password("password123"), role="startup")
